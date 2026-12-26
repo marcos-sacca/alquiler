@@ -1,6 +1,6 @@
-﻿# Tracker de alquileres (Zonaprop)
+﻿# Tracker de alquileres (Zonaprop + dueño directo en Facebook)
 
-Vicente López, Martínez, Villa Adelina, Belgrano, Núñez y Saavedra · departamentos y PH de 1 y 2 ambientes · tope $900.000 (alquiler + expensas).
+Vicente López, Martínez, Villa Adelina, Belgrano, Núñez y Saavedra · departamentos, PH y casas, sin tope de ambientes ni m² · tope $900.000 (alquiler + expensas).
 
 ```
 node tracker.mjs          # baja los avisos (~6 min), actualiza data/listings.json y data.js
@@ -30,3 +30,8 @@ Se probó correrlo en GitHub Actions y no sirve: Zonaprop bloquea a los servidor
 - Para esto se usa `curl.exe` (viene con Windows) porque Cloudflare desafía al `fetch` de Node. Pide 1 página cada 4 s, 1 vez por día.
 - **Publicado hace N días**: sale de la página de cada aviso, que se pide una sola vez (hasta 80 por corrida, de mejor a peor oportunidad; --detalles=N cambia el tope, --solo-detalles no repite el relevamiento). Si todavía no se consultó, la tarjeta dice desde cuándo lo vemos.
 - **Contrato**: no es un dato del aviso; solo se muestra si el dueño lo escribe en la descripción (hoy lo hace cerca del 10%).
+
+## Dueño directo (Facebook, vía Apify)
+
+`social.mjs` busca en Marketplace y publicaciones cada 6 días (`node tracker.mjs --social` lo fuerza). Usa `APIFY_TOKEN` del archivo `.env` (no se sube a GitHub).
+Tope por corrida ~US$0,80 (plan gratis: US$5/mes). Los avisos vencen a los 45 días de publicados: no se detecta si ya se bajaron. Instagram y X se probaron y no traen avisos útiles.

@@ -1,0 +1,5 @@
+# Secretos: el repo es público. El token de Apify vive solo en .env (lo lee tracker.mjs).
+.env
+.env.*
+node_modules/
+*.log

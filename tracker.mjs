@@ -4,6 +4,7 @@ import fs from "node:fs";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { relevarSocial, vencer, tokenApify, zonaDeTexto, datosDeTexto, sirve, titulo, deMarket } from "./social.mjs";
 const run = promisify(execFile);
 
 const TIPOS = ["departamentos", "ph"];
@@ -15,10 +16,12 @@ const LOC_OK = new RegExp(`Vicente L[oó]pez|Mart[ií]nez|Villa Adelina|${CABA_R
 // - Las versiones "hasta $900.000" aseguran no perder ningún aviso dentro del presupuesto. Si una pasa los 270, se pide también
 //   ordenada al revés (la descendente se salta cuando la ascendente ya entró completa).
 const HASTA = "menos-900000-pesos";
+const MAS3 = `mas-de-3-ambientes-${HASTA}`; // 3 o más: son pocos, entran en una búsqueda
 const BASE = ["1-ambiente", "2-ambientes"];
-const GBA = { zonas: ["vicente-lopez", "martinez", "villa-adelina"], sufijos: [...BASE, `2-ambientes-${HASTA}`] };
-const CABA = { zonas: ["belgrano", "nunez", "saavedra"], sufijos: [...BASE, ...BASE.flatMap((a) => [`${a}-${HASTA}-orden-precio-ascendente`, `${a}-${HASTA}-orden-precio-descendente`])] };
-const BUSQUEDAS = [GBA, CABA].flatMap((g) => TIPOS.flatMap((tipo) => g.zonas.flatMap((zona) => g.sufijos.map((suf) => ({ tipo, zona, suf })))));
+const GBA = { zonas: ["vicente-lopez", "martinez", "villa-adelina"], sufijos: [...BASE, `2-ambientes-${HASTA}`, MAS3] };
+const CABA = { zonas: ["belgrano", "nunez", "saavedra"], sufijos: [...BASE, ...BASE.flatMap((a) => [`${a}-${HASTA}-orden-precio-ascendente`, `${a}-${HASTA}-orden-precio-descendente`]), MAS3] };
+const BUSQUEDAS = [GBA, CABA].flatMap((g) => TIPOS.flatMap((tipo) => g.zonas.flatMap((zona) => g.sufijos.map((suf) => ({ tipo, zona, suf })))))
+  .concat([...GBA.zonas, ...CABA.zonas].map((zona) => ({ tipo: "casas", zona, suf: HASTA })));
 const MAX_PAGINAS = 9, PAUSA_MS = 4000, TOPE = 900_000, PISO = 200_000, MAX_DETALLES = 80; // MAX_DETALLES: páginas de aviso que se piden por corrida
 const UA = "alquiler-tracker-personal/1.0";
 const DB = "data/listings.json";
@@ -112,14 +115,14 @@ async function relevar(db, hoy) {
   // Un aviso que no apareció en una búsqueda completa ya no está publicado.
   // Los de búsquedas truncadas (muestras) no entran ahí: se dan de baja si hace más de 4 días que no aparecen.
   const corte = new Date(Date.parse(hoy) - 4 * 864e5).toISOString().slice(0, 10);
-  for (const it of Object.values(db.items)) if ((completas.includes(it.origen) && !vistos.has(it.id)) || it.last < corte) it.active = false;
+  for (const it of Object.values(db.items)) if ((completas.includes(it.origen) && !vistos.has(it.id)) || (!it.fuente && it.last < corte)) it.active = false;
   return vistos.size;
 }
 
 // Una vez por aviso (y solo los que entran en el presupuesto), de mejor a peor oportunidad: pide su página para saber hace cuánto
 // se publicó. Tope por corrida para no insistir; si el sitio rechaza un pedido, paro y sigo en la próxima corrida.
 async function detalles(db, hoy, max) {
-  const pend = Object.values(db.items).filter((i) => i.active && i.total != null && i.total <= TOPE && !i.detalle)
+  const pend = Object.values(db.items).filter((i) => i.active && i.total != null && i.total <= TOPE && !i.detalle && !i.fuente)
     .sort((a, b) => (b.desc ?? -999) - (a.desc ?? -999)).slice(0, max);
   let ok = 0, seguidos = 0;
   for (const it of pend) {
@@ -143,10 +146,11 @@ const mediana =(a) => { const s = [...a].sort((x, y) => x - y), m = s.length >> 
 // mismo barrio si hay >=5, si no toda la zona). Compara $/m² si hay m², si no el total.
 export function puntuar(items) {
   const act = items.filter((i) => i.active && i.total != null && i.amb);
+  const ref_ = act.filter((i) => !i.fuente), n = (x) => Math.min(x.amb, 4); // "típico" sale solo de Zonaprop; 4 o más ambientes van juntos
   const med = (i, f) => {
     // Del más parecido al más amplio: mismo barrio, misma ciudad (Capital o GBA), todo. Nunca se mezcla Belgrano con Olivos si hay datos.
     const barrio = (x) => x.loc.match(CABA_RE)?.[0].toLowerCase().replace("ñ", "n") ?? x.loc, caba = (x) => CABA_RE.test(x.loc);
-    for (const g of [act.filter((x) => x.amb === i.amb && barrio(x) === barrio(i)), act.filter((x) => x.amb === i.amb && caba(x) === caba(i)), act.filter((x) => x.amb === i.amb)]) {
+    for (const g of [ref_.filter((x) => n(x) === n(i) && barrio(x) === barrio(i)), ref_.filter((x) => n(x) === n(i) && caba(x) === caba(i)), ref_.filter((x) => n(x) === n(i))]) {
       const v = g.map(f).filter(Number.isFinite);
       if (v.length >= 5) return mediana(v);
     }
@@ -165,13 +169,17 @@ async function main() {
   const db = fs.existsSync(DB) ? JSON.parse(fs.readFileSync(DB, "utf8")) : { items: {} };
   // --diario: para la tarea que corre al prender la PC; si ya se relevó hace poco, no vuelvo a pedir.
   if (process.argv.includes("--diario") && db.updated && Date.now() - new Date(db.updated) < 20 * 36e5) return console.log("Ya actualizado hoy.");
-  const vistos = process.argv.includes("--solo-detalles") ? 1 : await relevar(db, hoy);
+  const vistos = process.argv.some((a) => a === "--solo-detalles" || a === "--solo-social") ? 1 : await relevar(db, hoy);
   if (!vistos) throw new Error("No se pudo bajar ningún aviso (¿bloqueo?): no toco los datos.");
+  // Facebook cuesta plata en Apify: cada 6 días (o --social). Si falla, no frena lo de Zonaprop.
+  const token = tokenApify();
+  if (token && !process.argv.includes("--solo-detalles") && (process.argv.some((a) => a.startsWith("--s") && a.endsWith("social")) || !db.social || Date.now() - new Date(db.social) > 6 * 864e5)) await relevarSocial(db, hoy, token);
+  vencer(db, hoy);
   puntuar(Object.values(db.items));
   await detalles(db, hoy, Number(process.argv.find((a) => a.startsWith("--detalles="))?.slice(11) ?? MAX_DETALLES));
   db.updated = new Date().toISOString();
   fs.writeFileSync(DB, JSON.stringify(db));
-  fs.writeFileSync("data.js", `window.TRACKER=${JSON.stringify({ updated: db.updated, tope: TOPE, items: Object.values(db.items).filter((i) => i.active && i.total != null) })};`);
+  fs.writeFileSync("data.js", `window.TRACKER=${JSON.stringify({ updated: db.updated, tope: TOPE, items: Object.values(db.items).filter((i) => i.active && (i.total != null || i.fuente)) })};`);
   console.log(`Listo: ${Object.values(db.items).filter((i) => i.active).length} avisos activos.`);
 }
 
@@ -192,5 +200,16 @@ if (process.argv.includes("--test")) {
   const mix = [1, 2, 3, 4, 5].map((n) => ({ ...mk(n, 1_000_000), loc: "Belgrano, Capital Federal" })).concat({ ...mk(6, 800_000), loc: "Belgrano R, Belgrano" }, [7, 8, 9, 10, 11].map((n) => mk(n, 500_000)));
   puntuar(mix);
   assert.equal(mix[5].desc, 20);
+  assert.equal(zonaDeTexto("depto en calle Belgrano 200, Lanús"), null);
+  assert.equal(zonaDeTexto("2 amb en Nuñez"), "Núñez");
+  assert.equal(zonaDeTexto("Saavedra al 500, Resistencia"), null);
+  assert.deepEqual(datosDeTexto("2 amb 45 m2, $ 650.000"), { precio: 650000, amb: 2, m2: 45 });
+  assert.deepEqual([datosDeTexto("monoambiente 700 mil").precio, datosDeTexto("USD 500").precio], [700000, null]);
+  assert.equal(datosDeTexto("Expensas $290.000.- Alquiler $ 1.200.000").precio, 1200000);
+  assert.equal(datosDeTexto("Expensas incluidas. $ 650.000").precio, 650000);
+  assert.deepEqual(["DUEÑO DIRECTO alquila", "Busco alquiler dueño directo", "Alquiler por inmobiliaria"].map(sirve), [true, false, false]);
+  assert.equal(titulo("Alquilo dueño. Tel 11 5555-1234"), "Alquilo dueño. Tel");
+  const fb = deMarket({ id: "1", listingUrl: "https://www.facebook.com/marketplace/item/1/", marketplace_listing_title: "Dueño alquila monoambiente", creation_time: 1797999315, listing_price: { amount: "390000.00", currency: "ARS" }, location: { reverse_geocode: { city: "Martínez" } } });
+  assert.deepEqual([fb.loc, fb.total, fb.amb], ["Martínez, San Isidro", 390000, 1]);
   console.log("tests ok");
 } else await main();

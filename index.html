@@ -92,9 +92,10 @@
     </div>
     <div class="row" id="zonas" role="group" aria-label="Zona"></div>
     <div class="seg" role="group" aria-label="Ambientes y orden">
-      <button class="chip" data-amb="">1 y 2 amb.</button><button class="chip" data-amb="1">1 amb.</button><button class="chip" data-amb="2">2 amb.</button>
+      <button class="chip" data-amb="0">Todos los amb.</button><button class="chip" data-amb="2">2 o más</button><button class="chip" data-amb="3">3 o más</button><button class="chip" data-amb="4">4 o más</button>
     </div>
-    <div class="row" id="m2s" role="group" aria-label="Superficie"></div>
+    <div class="row" id="m2s" role="group" aria-label="Superficie mínima"></div>
+    <div class="seg" role="group" aria-label="Fuente"><button class="chip" data-src="">Todo</button><button class="chip" data-src="zonaprop">Zonaprop</button><button class="chip" data-src="facebook">Dueño directo (Facebook)</button></div>
     <div class="seg" role="group" aria-label="Orden">
       <button class="chip" data-ord="desc">Mejor precio</button><button class="chip" data-ord="total">Más barato</button><button class="chip" data-ord="first">Recientes</button>
     </div>
@@ -120,8 +121,8 @@ const contrato = (m) => (m % 12 === 0 ? (m / 12 === 1 ? "1 año" : m / 12 + " a�
 const bajo = (i) => i.hist.length > 1 && i.hist.at(-1)[1] < i.hist.at(-2)[1];
 const barrio = (i) => i.loc.match(/Belgrano|N[uú]ñez|Saavedra/i)?.[0].replace(/^Nunez$/i, "Núñez") ?? i.loc.split(",")[0]; // "Belgrano R, Belgrano" -> Belgrano
 
-const M2 = [[0, 30, "Hasta 30 m²"], [30, 40, "30 a 40 m²"], [40, 50, "40 a 50 m²"], [50, 65, "50 a 65 m²"], [65, 1e9, "65 m² o más"]];
-const S = { m2: [], amb: "", ord: "desc", zonas: [], nuevos: false, bajas: false, max: D.tope };
+const M2 = [0, 30, 40, 50, 65, 90]; // mínimos
+const S = { m2min: 0, ambmin: 0, src: "", ord: "desc", zonas: [], nuevos: false, bajas: false, max: D.tope };
 try { Object.assign(S, JSON.parse(localStorage.getItem("filtros") || "{}")); } catch {}
 
 function hora(iso) {
@@ -132,15 +133,15 @@ function hora(iso) {
 function cabecera() {
   if (!D.items.length) { $("lead").textContent = "Todavía no hay datos. Corré node tracker.mjs para relevar los avisos."; return; }
   $("updated").textContent = "Actualizado " + hora(D.updated) + ". Vicente López, Martínez, Villa Adelina, Belgrano, Núñez y Saavedra.";
-  const en = D.items.filter((i) => i.total <= D.tope && (!i.amb || i.amb <= 2));
+  const en = D.items.filter((i) => i.total != null && i.total <= D.tope);
   const n = en.filter(esNuevo).length, b = en.filter(bajo).length;
-  $("lead").innerHTML = `Hay <b>${en.length} avisos</b> de 1 y 2 ambientes hasta ${money(D.tope)}.` + (n < en.length ? ` ${n} son nuevos de esta semana y ${b} bajaron de precio.` : " Desde mañana vas a ver cuáles son nuevos y cuáles bajaron de precio.");
+  $("lead").innerHTML = `Hay <b>${en.length} avisos</b> hasta ${money(D.tope)}.` + (n < en.length ? ` ${n} son nuevos de esta semana y ${b} bajaron de precio.` : " Desde mañana vas a ver cuáles son nuevos y cuáles bajaron de precio.");
 }
 
 function chips() {
-  $("m2s").innerHTML = M2.map((r, k) => `<button class="chip" data-m2="${k}">${r[2]}</button>`).join("");
+  $("m2s").innerHTML = M2.map((m) => `<button class="chip" data-m2="${m}">${m ? m + " m² o más" : "Cualquier tamaño"}</button>`).join("");
   const cont = {};
-  D.items.filter((i) => i.total <= D.tope && (!i.amb || i.amb <= 2)).forEach((i) => (cont[barrio(i)] = (cont[barrio(i)] || 0) + 1)); // solo los que entran en el tope
+  D.items.filter((i) => i.total == null || i.total <= D.tope).forEach((i) => (cont[barrio(i)] = (cont[barrio(i)] || 0) + 1)); // solo los que entran en el tope
   const zs = Object.keys(cont).sort((a, b) => cont[b] - cont[a]);
   $("zonas").innerHTML = ["", ...zs].map((z) => `<button class="chip" data-zona="${esc(z)}">${z ? esc(z) + `<small>${cont[z]}</small>` : "Todas las zonas"}</button>`).join("");
 }
@@ -148,8 +149,9 @@ function chips() {
 function sync() {
   $("max").value = S.max; $("maxv").textContent = money(S.max);
   document.querySelectorAll("[data-zona]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.zona ? S.zonas.includes(b.dataset.zona) : !S.zonas.length));
-  document.querySelectorAll("[data-m2]").forEach((b) => b.setAttribute("aria-pressed", S.m2.includes(+b.dataset.m2)));
-  document.querySelectorAll("[data-amb]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.amb === S.amb));
+  document.querySelectorAll("[data-m2]").forEach((b) => b.setAttribute("aria-pressed", +b.dataset.m2 === S.m2min));
+  document.querySelectorAll("[data-src]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.src === S.src));
+  document.querySelectorAll("[data-amb]").forEach((b) => b.setAttribute("aria-pressed", +b.dataset.amb === S.ambmin));
   document.querySelectorAll("[data-ord]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.ord === S.ord));
   $("nuevos").setAttribute("aria-pressed", S.nuevos); $("bajas").setAttribute("aria-pressed", S.bajas);
   try { localStorage.setItem("filtros", JSON.stringify(S)); } catch {}
@@ -166,28 +168,29 @@ function medidor(i, k) {
 
 function card(i, k) {
   const v = i.desc == null ? "Sin comparar" : i.desc > 0 ? `${i.desc}% más barato que lo típico` : i.desc < 0 ? `${-i.desc}% más caro que lo típico` : "En el precio típico";
-  const desglose = i.expMissing ? `Alquiler ${money(i.precio)}. <em>El aviso no dice las expensas.</em>` : `Alquiler ${money(i.precio)} + expensas ${money(i.exp ?? 0)}`;
+  const desglose = i.fuente ? "<em>Dueño directo, en Facebook. Confirmá precio y expensas con quien publica.</em>" : i.expMissing ? `Alquiler ${money(i.precio)}. <em>El aviso no dice las expensas.</em>` : `Alquiler ${money(i.precio)} + expensas ${money(i.exp ?? 0)}`;
   const tags = [esNuevo(i) && "Nuevo", bajo(i) && `Bajó de ${money(i.hist.at(-2)[1])}`].filter(Boolean).map((t) => `<span class="tag">${t}</span>`).join("");
   return `<a class="card" href="${esc(i.url)}" target="_blank" rel="noopener">
-    <div class="head"><span class="price">${money(i.total)}</span><span class="verdict ${i.desc >= 15 ? "good" : ""}">${v}</span></div>
+    <div class="head"><span class="price">${i.total == null ? "Precio a consultar" : money(i.total)}</span><span class="verdict ${i.desc >= 15 ? "good" : ""}">${v}</span></div>
     <div class="break">${desglose}</div>${medidor(i, k)}
     <div class="meta">${i.amb ?? "?"} amb. · ${i.m2 ? i.m2 + " m²" : "m² sin dato"} · ${esc(barrio(i))}</div>
     <div class="addr">${esc(i.dir)}</div>
     <div class="facts"><span>${i.pub ? "Publicado " + hace(i.pub) : "Lo vemos desde " + hace(i.first)}</span>${i.contrato ? `<span>Contrato de ${contrato(i.contrato)}</span>` : ""}</div>
-    <div class="foot"><div class="tags">${tags}</div><span class="open">Abrir en Zonaprop
+    <div class="foot"><div class="tags">${tags}</div><span class="open">Abrir en ${i.fuente ? "Facebook" : "Zonaprop"}
       <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 4H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1v-3M11 3h6v6M17 3l-8 8"/></svg></span></div></a>`;
 }
 
 function draw() {
   sync();
-  const rows = D.items.filter((i) => i.total <= S.max && (!S.amb ? !i.amb || i.amb <= 2 : i.amb == S.amb)
-    && (!S.m2.length || (i.m2 && S.m2.some((k) => i.m2 >= M2[k][0] && i.m2 < M2[k][1])))
+  const rows = D.items.filter((i) => (i.total == null || i.total <= S.max) && (!S.ambmin || i.amb >= S.ambmin)
+    && (!S.src || (i.fuente ?? "zonaprop") === S.src)
+    && (!S.m2min || i.m2 >= S.m2min)
     && (!S.zonas.length || S.zonas.includes(barrio(i))) && (!S.nuevos || esNuevo(i)) && (!S.bajas || bajo(i)));
-  rows.sort(S.ord === "total" ? (a, b) => a.total - b.total
+  rows.sort(S.ord === "total" ? (a, b) => (a.total ?? 1e12) - (b.total ?? 1e12)
     : S.ord === "first" ? (a, b) => (fecha(b) > fecha(a) ? 1 : fecha(b) < fecha(a) ? -1 : (b.desc ?? -999) - (a.desc ?? -999))
     : (a, b) => (b.desc ?? -999) - (a.desc ?? -999));
   $("count").textContent = rows.length ? `${rows.length} avisos` : "";
-  $("list").innerHTML = rows.map(card).join("") || `<div class="empty">Ningún aviso con estos filtros. Subí el tope de precio, sacá algún rango de m² o sumá otra zona.</div>`;
+  $("list").innerHTML = rows.map(card).join("") || `<div class="empty">Ningún aviso con estos filtros. Subí el tope de precio, bajá el mínimo de m² o ambientes o sumá otra zona.</div>`;
   // Único movimiento de la página: cada punto se desliza desde el precio típico hasta su lugar.
   requestAnimationFrame(() => requestAnimationFrame(() => document.querySelectorAll(".gauge.pre").forEach((g) => g.classList.remove("pre"))));
 }
@@ -195,8 +198,9 @@ function draw() {
 document.addEventListener("click", (e) => {
   const b = e.target.closest(".chip"); if (!b) return;
   if ("zona" in b.dataset) S.zonas = !b.dataset.zona ? [] : S.zonas.includes(b.dataset.zona) ? S.zonas.filter((z) => z !== b.dataset.zona) : [...S.zonas, b.dataset.zona];
-  else if ("m2" in b.dataset) S.m2 = S.m2.includes(+b.dataset.m2) ? S.m2.filter((k) => k != b.dataset.m2) : [...S.m2, +b.dataset.m2];
-  else if ("amb" in b.dataset) S.amb = b.dataset.amb;
+  else if ("m2" in b.dataset) S.m2min = +b.dataset.m2;
+  else if ("src" in b.dataset) S.src = b.dataset.src;
+  else if ("amb" in b.dataset) S.ambmin = +b.dataset.amb;
   else if ("ord" in b.dataset) S.ord = b.dataset.ord;
   else if (b.id === "nuevos") S.nuevos = !S.nuevos;
   else if (b.id === "bajas") S.bajas = !S.bajas;
