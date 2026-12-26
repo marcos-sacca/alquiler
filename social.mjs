@@ -11,7 +11,7 @@ const AREAS = [[-34.515, -58.498, 4], [-34.505, -58.525, 4], [-34.555, -58.47, 3
 const PISO = 200_000;
 
 const DUEÑO = /due[ñn][oa]s?\s*(directo|alquila)|sin\s+(inmobiliaria|comisi[oó]n)|alquilo\s+directo|trato directo/i;
-const DESCARTAR = /\bbusc(o|amos|ando)\b|necesito alquilar|reservado|resistencia|neuqu[eé]n|posadas|mar del plata|bah[ií]a blanca|paraguay|paiva|temporari|temporal|por\s+d[ií]a|compartid|habitaci[oó]n en alquiler|alquilo habitaci|los olivos|\bsoles\b|cochera en alquiler/i;
+const DESCARTAR = /\bbusc(o|amos|ando)\b|necesito alquilar|reservado|resistencia|parque belgrano|neuqu[eé]n|posadas|mar del plata|bah[ií]a blanca|paraguay|paiva|temporari|temporal|por\s+d[ií]a|compartid|habitaci[oó]n en alquiler|alquilo habitaci|los olivos|\bsoles\b|cochera en alquiler/i;
 
 // Barrio nombrado en el texto; "calle/av. Belgrano" no cuenta.
 export function zonaDeTexto(t) {
